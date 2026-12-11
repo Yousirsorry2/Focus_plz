@@ -64,9 +64,12 @@ MAX_SNOOZE_COUNT = 3         # Max snoozes allowed ...
 SNOOZE_WINDOW_HOURS = 4      # ... per rolling window
 TICK_SECONDS = 2             # Checking frequency
 
+# How much a productive keyword subtracts from the entertainment score.
+PRODUCTIVE_PENALTY = 3
+
 
 # =====================================================================
-# Detection Lists (verbatim from focus_nanny.py)
+# Detection Lists (verbatim from focus_nanny.py, with YouTube fixes)
 # =====================================================================
 distraction_processes = {
     "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "riotclientservices.exe",
@@ -97,6 +100,7 @@ distraction_sites = [
     "league of legends", "minecraft", "roblox", "genshin", "honkai", "rov", "pubg",
     "free fire", "mobile legends", "fortnite", "garena", "y8.com", "poki.com",
     "itch.io", "crazygames",
+    "youtube shorts", "#shorts",     # Shorts are always treated as a distraction
 ]
 
 HARD_BLOCKED_PROCESSES = {
@@ -105,11 +109,13 @@ HARD_BLOCKED_PROCESSES = {
     "battle.net.exe", "eadesktop.exe", "robloxplayerbeta.exe", "genshinimpact.exe",
     "yuanshen.exe", "minecraft.exe", "minecraftlauncher.exe", "tiktok.exe", "netflix.exe",
 }
+# NOTE: "youtube" was removed on purpose. YouTube is judged by the video title
+# (keyword scoring below) so study videos are no longer flagged.
 HARD_BLOCKED_TERMS = {
     "steam", "epic games", "riot client", "battle.net", "ea app", "valorant",
     "league of legends", "roblox", "genshin", "honkai", "minecraft", "rov", "pubg",
     "free fire", "mobile legends", "fortnite", "garena", "y8.com", "poki.com",
-    "itch.io", "crazygames", "tiktok", "netflix", "youtube", "facebook",
+    "itch.io", "crazygames", "tiktok", "netflix", "facebook",
     "instagram", "snapchat", "reddit", "threads", "pinterest", "twitter",
     " / x", "twitch", "discord", "disney+", "disneyplus", "bilibili",
     "wetv", "iqiyi", "viu", "crunchyroll", "hbo max", "prime video", "vimeo",
@@ -133,11 +139,16 @@ weak_keywords = [
     "live", "ไลฟ์", "ไฮไลท์", "ตัวอย่าง", "movie", "film", "game", "เกม",
 ]
 
+# Deliberately NOT included: bare "explained" (it would cancel out the strong
+# keywords "movie explained" / "ending explained").
 productive_keywords = [
     "tutorial", "course", "lecture", "บทเรียน", "สอน", "เรียน", "docs", "documentation",
     "github", "stackoverflow", "stack overflow", "leetcode", "coursera", "udemy",
     "khan academy", "visual studio", "vs code", "pycharm", "jupyter", "notion",
     "google docs", "google sheets", "excel", "word", "powerpoint",
+    "lesson", "learn", "how to", "คอร์ส", "ติว", "บรรยาย",
+    "programming", "python", "math", "calculus", "physics", "chemistry",
+    "algorithm", "data structure", "exam", "ติวสอบ", "สรุปบท",
 ]
 
 
@@ -313,7 +324,7 @@ def check_distraction_detail(title, proc):
     if any(v in t for v in video_sites) and hits:
         score += 1
     if any(contains(t, p) for p in productive_keywords):
-        score -= 2
+        score -= PRODUCTIVE_PENALTY
     if score >= 2:
         return True, "entertainment (" + ", ".join(hits[:3]) + ")", "entertainment", ""
     return False, "", "", ""

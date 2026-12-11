@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QTimer, Signal
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QStackedWidget, QSystemTrayIcon
 
 APP_DIR = Path(__file__).resolve().parent
@@ -35,6 +36,21 @@ from ui.utility_views import MusicView, SettingsView
 REMINDER_CHECK_MS = 30_000
 
 
+SINGLE_INSTANCE_KEY = "Pawse-single-instance-v1"
+
+
+def _notify_existing_instance():
+    """True ถ้ามีตัวเก่าทำงานอยู่ (และส่งคำสั่งให้ดึงหน้าต่างขึ้นมาแล้ว)"""
+    sock = QLocalSocket()
+    sock.connectToServer(SINGLE_INSTANCE_KEY)
+    if sock.waitForConnected(500):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        return True
+    return False
+
 class PawseMainWindow(QStackedWidget):
     hidden_to_tray = Signal()
 
@@ -56,6 +72,7 @@ class PawseMainWindow(QStackedWidget):
 class PawseApp:
     def __init__(self):
         self.app = QApplication.instance() or QApplication(sys.argv)
+        self._server = None
         self.app.setApplicationName("Pawse")
         self.app.setQuitOnLastWindowClosed(False)   # closing the window keeps us in the tray
         self.popup = None
@@ -138,7 +155,7 @@ class PawseApp:
         if not self._hint_shown:
             self._hint_shown = True
             self.tray.showMessage("Pawse", "Still watching over your focus from the tray.",
-                                  QSystemTrayIcon.Information, 3000)
+                                QSystemTrayIcon.Information, 3000)
 
     # ---- screens ----------------------------------------------------------------
     def show_tasks(self):
@@ -166,7 +183,7 @@ class PawseApp:
         self.tracker.set_enabled(state == "running")
         self.toggle_action.setText({"running": "Pause", "paused": "Resume", "idle": "Start focus"}[state])
         self.tray.setToolTip({"running": "Pawse - Focus: ON", "paused": "Pawse - Paused",
-                              "idle": "Pawse - Focus: OFF"}[state])
+                            "idle": "Pawse - Focus: OFF"}[state])
         if state != "running" and self.popup is not None:   # session ended/paused: dismiss open popup
             self.popup.finish()
 
@@ -177,7 +194,7 @@ class PawseApp:
 
     def show_alert(self, payload):
         self.popup = alert_popup(payload, self.window.task, self.tracker,
-                                 self._confirm_mark_as_work, self._popup_closed)
+                                self._confirm_mark_as_work, self._popup_closed)
 
     def show_checkin(self, idle_seconds):
         self.popup = checkin_popup(idle_seconds, self._popup_closed)
@@ -269,11 +286,33 @@ class PawseApp:
         if not HAS_WIN32:
             print("[Pawse] pywin32/psutil unavailable or not on Windows: monitoring is inactive.")
         signal.signal(signal.SIGINT, lambda *_: self.quit())
+        self.start_single_instance_server()
         self.tracker.start()
         self.toggle_action.setText("Start focus")
         self.show_tasks()
         return self.app.exec()
+    def start_single_instance_server(self):
+        QLocalServer.removeServer(SINGLE_INSTANCE_KEY) 
+        self._server = QLocalServer(self.app)
+        self._server.newConnection.connect(self._on_second_instance)
+        self._server.listen(SINGLE_INSTANCE_KEY)
+
+    def _on_second_instance(self):
+        conn = self._server.nextPendingConnection()
+        if conn is not None:
+            conn.readyRead.connect(lambda c=conn: (c.readAll(), self._bring_to_front()))
+            conn.disconnected.connect(conn.deleteLater)
+
+    def _bring_to_front(self):
+        self.show_tasks()
+        self.main_window.setWindowState(
+            (self.main_window.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
+        self.main_window.raise_()
+        self.main_window.activateWindow()
 
 
 if __name__ == "__main__":
+    _app = QApplication.instance() or QApplication(sys.argv)
+    if _notify_existing_instance():
+        sys.exit(0)                      
     sys.exit(PawseApp().run())
